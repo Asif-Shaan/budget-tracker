@@ -153,13 +153,23 @@ def _format_report_caption(report: dict) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 async def _execute_intent(intent_data: dict, update: Update, prefix_note: str = "") -> None:
     """Routes classified intent to Google Sheets and notifies user."""
-    intent = intent_data.get("intent", "unknown")
+    intent = intent_data.get("intent", "conversational")
 
     if intent == "log_expense":
         loop = asyncio.get_running_loop()
         try:
-            await loop.run_in_executor(None, sheets_db.append_expense, intent_data)
-            reply_text = _format_expense_reply(intent_data)
+            # Handle multiple expenses if user listed several items
+            if "expenses" in intent_data and isinstance(intent_data["expenses"], list) and len(intent_data["expenses"]) > 0:
+                logged_items = []
+                for item in intent_data["expenses"]:
+                    await loop.run_in_executor(None, sheets_db.append_expense, item)
+                    logged_items.append(f"• *{item.get('category')}:* ₹{item.get('amount', 0):,.2f} — _{item.get('description')}_")
+                
+                reply_text = "✅ *Multiple Expenses Logged!*\n\n" + "\n".join(logged_items) + "\n\n_Saved to Google Sheets tab._"
+            else:
+                await loop.run_in_executor(None, sheets_db.append_expense, intent_data)
+                reply_text = _format_expense_reply(intent_data)
+
             if prefix_note:
                 reply_text = f"{prefix_note}\n\n{reply_text}"
             await update.message.reply_text(reply_text, parse_mode="Markdown")
@@ -168,6 +178,34 @@ async def _execute_intent(intent_data: dict, update: Update, prefix_note: str = 
             await update.message.reply_text(
                 f"⚠️ Expense was parsed but could not be written to Google Sheets.\n"
                 f"Error: `{exc}`\nPlease verify your Google Sheets permissions.",
+                parse_mode="Markdown",
+            )
+
+    elif intent == "delete_entry":
+        loop = asyncio.get_running_loop()
+        try:
+            amt_filter = intent_data.get("amount")
+            cat_filter = intent_data.get("category")
+            deleted = await loop.run_in_executor(None, sheets_db.delete_expense, amt_filter, cat_filter)
+
+            if deleted:
+                msg = (
+                    f"🗑️ *Entry Removed!*\n\n"
+                    f"🏷 *Category:* {deleted['category']}\n"
+                    f"💰 *Amount:* ₹{deleted['amount']:,.2f}\n"
+                    f"📝 *Description:* {deleted['description']}\n\n"
+                    f"_The row has been deleted from your active Google Sheet._"
+                )
+            else:
+                msg = "ℹ️ No matching expenses found in the active tab to delete."
+
+            if prefix_note:
+                msg = f"{prefix_note}\n\n{msg}"
+            await update.message.reply_text(msg, parse_mode="Markdown")
+        except Exception as exc:
+            logger.exception("Failed to delete expense: %s", exc)
+            await update.message.reply_text(
+                f"⚠️ Could not delete entry.\nError: `{exc}`",
                 parse_mode="Markdown",
             )
 
@@ -187,22 +225,15 @@ async def _execute_intent(intent_data: dict, update: Update, prefix_note: str = 
                 parse_mode="Markdown",
             )
 
-    elif intent == "unknown":
-        msg = intent_data.get("message", "I didn't catch that.")
-        guide = (
-            f"🤔 {msg}\n\n"
-            "*Examples you can say or send as voice:*\n"
-            "• _\"350 for groceries at supermarket\"_\n"
-            "• _\"Paid electricity bill 1800 yesterday\"_\n"
-            "• _\"Cab to airport 700\"_\n"
-            "• _\"Start my new budget from today\"_\n"
-            "• _\"Start from 15th\"_"
-        )
-        await update.message.reply_text(guide, parse_mode="Markdown")
+    elif intent == "conversational":
+        reply = intent_data.get("reply", "I'm here! You can tell me what you spent, ask me to delete an entry, or ask for a /report.")
+        if prefix_note:
+            reply = f"{prefix_note}\n\n{reply}"
+        await update.message.reply_text(reply, parse_mode="Markdown")
 
     else:
-        err_msg = intent_data.get("message", "An unexpected parsing error occurred.")
-        await update.message.reply_text(f"⚠️ {err_msg}")
+        err_msg = intent_data.get("message", "I didn't quite catch that. You can tell me what you spent or ask to remove an entry.")
+        await update.message.reply_text(f"🤔 {err_msg}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
