@@ -390,9 +390,10 @@ async def _send_visual_report(chat_id: int, bot) -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# APSCHEDULER: 30-Day Rolling Cycle Job
+# APSCHEDULER: 30-Day Rolling Cycle Job (Integrated via PTB post_init hook)
 # ─────────────────────────────────────────────────────────────────────────────
-def _start_background_scheduler(bot) -> AsyncIOScheduler:
+async def _on_startup(app: Application) -> None:
+    """Runs after the asyncio event loop is active."""
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 
     async def _recurring_report_task():
@@ -400,7 +401,7 @@ def _start_background_scheduler(bot) -> AsyncIOScheduler:
             logger.warning("Scheduled report triggered but no user chat_id is known yet.")
             return
         logger.info("APScheduler: Triggering 30-day budget report for chat_id=%s", _primary_chat_id)
-        await _send_visual_report(_primary_chat_id, bot)
+        await _send_visual_report(_primary_chat_id, app.bot)
 
     scheduler.add_job(
         _recurring_report_task,
@@ -412,8 +413,16 @@ def _start_background_scheduler(bot) -> AsyncIOScheduler:
     )
 
     scheduler.start()
+    app.bot_data["scheduler"] = scheduler
     logger.info("APScheduler started: Visual report scheduled every %d days.", config.REPORT_CYCLE_DAYS)
-    return scheduler
+
+
+async def _on_shutdown(app: Application) -> None:
+    """Runs cleanly during application shutdown."""
+    scheduler = app.bot_data.get("scheduler")
+    if scheduler:
+        scheduler.shutdown(wait=False)
+        logger.info("Background scheduler shut down.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -433,17 +442,19 @@ def main() -> None:
     except Exception as exc:
         logger.critical(
             "\n[main.py] FATAL: Could not establish Google Sheets connection.\n"
-            "  • Verify that 'credentials.json' is valid.\n"
+            "  • Verify that 'credentials.json' (or GOOGLE_CREDENTIALS_JSON) is valid.\n"
             "  • Ensure the Google Drive folder has been shared with the service account.\n"
             "  Error: %s\n",
             exc,
         )
         sys.exit(1)
 
-    # 2. Build python-telegram-bot application
+    # 2. Build python-telegram-bot application with async startup hooks
     application = (
         Application.builder()
         .token(config.TELEGRAM_TOKEN)
+        .post_init(_on_startup)
+        .post_shutdown(_on_shutdown)
         .build()
     )
 
@@ -457,38 +468,27 @@ def main() -> None:
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     application.add_handler(MessageHandler(filters.VOICE, handle_voice))
 
-    # 3. Start APScheduler for 30-day automated reports
-    scheduler = _start_background_scheduler(application.bot)
-
-    # 4. Start listening (Webhook mode if in cloud, otherwise Polling mode)
+    # 3. Start listening (Webhook mode if in cloud, otherwise Polling mode)
     if config.WEBHOOK_URL:
         webhook_path = f"/telegram/{config.WEBHOOK_SECRET_TOKEN}"
         full_webhook_url = f"{config.WEBHOOK_URL.rstrip('/')}{webhook_path}"
         logger.info("🌐 Running in 24/7 CLOUD WEBHOOK mode on port %d", config.PORT)
         logger.info("📡 Webhook URL configured: %s", full_webhook_url)
-        try:
-            application.run_webhook(
-                listen="0.0.0.0",
-                port=config.PORT,
-                url_path=webhook_path,
-                webhook_url=full_webhook_url,
-                secret_token=config.WEBHOOK_SECRET_TOKEN,
-                allowed_updates=Update.ALL_TYPES,
-                drop_pending_updates=True,
-            )
-        finally:
-            scheduler.shutdown(wait=False)
-            logger.info("Bot stopped. Scheduler shut down.")
+        application.run_webhook(
+            listen="0.0.0.0",
+            port=config.PORT,
+            url_path=webhook_path,
+            webhook_url=full_webhook_url,
+            secret_token=config.WEBHOOK_SECRET_TOKEN,
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True,
+        )
     else:
         logger.info("💻 Running in LOCAL POLLING mode. Waiting for messages... (Press Ctrl+C to stop)")
-        try:
-            application.run_polling(
-                allowed_updates=Update.ALL_TYPES,
-                drop_pending_updates=True,
-            )
-        finally:
-            scheduler.shutdown(wait=False)
-            logger.info("Bot has stopped. Background scheduler terminated.")
+        application.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True,
+        )
 
 
 if __name__ == "__main__":
