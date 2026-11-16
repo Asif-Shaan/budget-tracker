@@ -289,7 +289,7 @@ def get_or_create_active_worksheet() -> gspread.Worksheet:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# EXPENSE LOGGING
+# EXPENSE LOGGING & DELETION
 # ─────────────────────────────────────────────────────────────────────────────
 def append_expense(data: dict[str, Any]) -> None:
     """
@@ -315,6 +315,59 @@ def append_expense(data: dict[str, Any]) -> None:
         data.get("category"),
         data.get("description"),
     )
+
+
+def delete_expense(amount: float | None = None, category: str | None = None) -> dict[str, Any] | None:
+    """
+    Deletes an entry from the active cycle tab.
+    If amount or category is specified, searches bottom-up for the matching entry.
+    Otherwise, removes the very last logged entry.
+    Returns the deleted entry details dict, or None if the sheet has no data.
+    """
+    worksheet = get_or_create_active_worksheet()
+    rows = worksheet.get_all_values()
+
+    # Need at least 1 row after header
+    if len(rows) <= 1:
+        logger.warning("No expenses available to delete in '%s'.", worksheet.title)
+        return None
+
+    target_idx = len(rows)  # 1-indexed for gspread
+    target_row = rows[-1]
+
+    # Search bottom-up if search filters were provided
+    if amount is not None or category is not None:
+        for idx in range(len(rows) - 1, 0, -1):
+            curr_row = rows[idx]
+            cat_val = curr_row[1] if len(curr_row) > 1 else ""
+            try:
+                amt_val = float(curr_row[2]) if len(curr_row) > 2 else 0.0
+            except (ValueError, TypeError):
+                amt_val = 0.0
+
+            amt_match = (amount is None or abs(amt_val - amount) < 0.05)
+            cat_match = (category is None or cat_val.lower() == category.lower())
+
+            if amt_match and cat_match:
+                target_idx = idx + 1
+                target_row = curr_row
+                break
+
+    try:
+        amt = float(target_row[2]) if len(target_row) > 2 else 0.0
+    except (ValueError, TypeError):
+        amt = 0.0
+
+    deleted_info = {
+        "date": target_row[0] if len(target_row) > 0 else "",
+        "category": target_row[1] if len(target_row) > 1 else "Miscellaneous",
+        "amount": amt,
+        "description": target_row[3] if len(target_row) > 3 else "Expense",
+    }
+
+    worksheet.delete_rows(target_idx)
+    logger.info("Deleted row %d from '%s': %s", target_idx, worksheet.title, deleted_info)
+    return deleted_info
 
 
 # ─────────────────────────────────────────────────────────────────────────────
