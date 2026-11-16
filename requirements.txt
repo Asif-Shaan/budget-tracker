@@ -2,8 +2,9 @@
 #  Agentic AI Telegram Budget Tracker — Dependencies
 # ============================================================
 
-# Telegram Bot (v20+ async framework)
-python-telegram-bot>=20.7,<22.0
+# Telegram Bot (v20+ async framework with webhooks extra)
+python-telegram-bot[webhooks]>=20.7,<22.0
+tornado>=6.4.0
 
 # Gemini AI NLP Engine (Official Google SDKs)
 google-generativeai>=0.8.0
