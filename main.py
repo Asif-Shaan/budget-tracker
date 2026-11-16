@@ -433,6 +433,15 @@ def main() -> None:
     logger.info("  🚀 Launching Agentic AI Telegram Budget Tracker")
     logger.info("=" * 64)
 
+    # 0. Ensure an active event loop exists in MainThread (required for Python 3.12+)
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
     # 1. Authenticate and initialize Google Sheets layer
     logger.info("Checking Google Sheets and Drive connectivity...")
     try:
