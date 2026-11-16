@@ -1,0 +1,17 @@
+# Environment variables & secrets
+.env
+credentials.json
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+.voice_cache/
+.chart_cache/
+
+# Local batch scripts
+run_bot.bat
+start_background.bat
+stop_bot.bat

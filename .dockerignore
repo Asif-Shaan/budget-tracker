@@ -1,0 +1,15 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.git/
+.gitignore
+.voice_cache/
+.chart_cache/
+.env
+credentials.json
+run_bot.bat
+start_background.bat
+stop_bot.bat
